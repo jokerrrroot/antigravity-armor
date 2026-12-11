@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node-version: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: Syntax check
+        run: |
+          node --check src/server.mjs
+          node --check src/lexicon.mjs
+          node --check src/verdict.mjs
+          node --check bin/armor-core.mjs
+      - name: Smoke gate (13/13)
+        run: node tools/smoke-gate.mjs
+      - name: Property-based invariants (2,100 trials)
+        run: node tools/prop-invariants.mjs

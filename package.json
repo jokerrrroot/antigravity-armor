@@ -1,0 +1,18 @@
+{
+  "name": "antigravity-armor",
+  "version": "3.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local HTTP/SSE interposer for Gemini/Antigravity clients: context folding, SSE keepalive, lexicon rewriting, and six-state stream verdict.",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node bin/armor-core.mjs",
+    "health": "node tools/health.mjs",
+    "gate": "node tools/smoke-gate.mjs",
+    "props": "node tools/prop-invariants.mjs",
+    "fold-bench": "node tools/fold-bench.mjs",
+    "learn": "node tools/learn-words.mjs",
+    "sort-words": "node tools/sort-words.mjs",
+    "test": "node tools/smoke-gate.mjs && node tools/prop-invariants.mjs"
+  }
+}

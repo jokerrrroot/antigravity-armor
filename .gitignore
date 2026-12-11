@@ -1,0 +1,10 @@
+node_modules/
+config.json
+logs/
+logs-*.txt
+last-generate.json
+last-hdr.json
+*.log
+*.bak
+*.zip
+__pycache__/
