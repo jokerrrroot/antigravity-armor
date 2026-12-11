@@ -21,6 +21,15 @@ uninstall.bat        卸载
 
 安装后配置与数据在用户目录下的 armor-core-host；改配置约 1 秒热加载，**不要重启进程**（重启会截断在途流）。
 
+## 接入方式
+
+- 本地监听：`http://127.0.0.1:50100`（可在 `%LOCALAPPDATA%\armor-core-host\config.json` 修改 `port`）
+- 上游转发：默认指向 `daily-cloudcode-pa.googleapis.com:443`（可在 `config.json` 的 `upstream.host` / `upstream.port` 调整；参考 `config.example.json`）
+- 客户端接入：
+  1. 默认适配本地 `127.0.0.1:50100` 入口的客户端，运行 `install.bat` 并确认 `control.bat status` 监听正常即可使用
+  2. 自定义脚本或支持自定义端点的客户端，将请求 `baseURL` / 接口地址指向 `http://127.0.0.1:50100` 即可
+- 代理自动探测：`proxyFirst: true` + `proxyCandidates` 会在启动时探测常见本地代理端口，不通则回退直连或 60s 短路
+
 ## 自检
 
 ```bat

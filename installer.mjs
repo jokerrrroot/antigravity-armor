@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// AntiGravity Armor v2.6 安装器 —— 单文件、零依赖、可重复执行（幂等）。
+// AntiGravity Armor v3.1.0 安装器 —— 单文件、零依赖、可重复执行（幂等）。
 // 用法：install.bat [install|uninstall|start|stop|restart|status]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -172,7 +172,7 @@ async function status() {
   say('CFG frame=' + cfg.frame + ' escalate=' + cfg.escalate + ' maxAttempts=' + cfg.maxAttempts + ' gateChars=' + cfg.gateChars + ' maxBody=' + cfg.maxBody + ' keepTurns=' + cfg.keepTurns + ' record=' + cfg.record);
   try {
     const t = fs.readFileSync(path.join(DEST, 'logs', 'metrics.jsonl'), 'utf8').trim().split('\n').slice(-3);
-    for (const l of t) { try { const o = JSON.parse(l); say('METRIC ' + o.t + ' ' + o.op + ' ' + o.status + ' v=' + o.verdict + ' ms=' + o.ms); } catch {} }
+    for (const l of t) { try { const o = JSON.parse(l); say('METRIC ' + o.t + ' ' + o.op + ' ' + o.status + ' v=' + (o.v || o.verdict || '') + ' ms=' + o.ms); } catch {} }
   } catch {}
   for (const f of ['armor-bridge.vbs', 'armor-core-heal.vbs']) say('STARTUP ' + f + ' ' + (fs.existsSync(path.join(STARTUP, f)) ? 'yes' : 'no'));
 }

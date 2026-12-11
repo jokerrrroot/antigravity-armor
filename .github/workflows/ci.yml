@@ -23,5 +23,8 @@ jobs:
           node --check src/lexicon.mjs
           node --check src/verdict.mjs
           node --check bin/armor-core.mjs
+          node --check installer.mjs
+          node --check tools/health.mjs
+          node --check tools/test-ka.mjs
       - name: Smoke gate
         run: node tools/smoke-gate.mjs

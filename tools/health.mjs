@@ -96,6 +96,8 @@ for (const [nm, ok] of chk) add('CODE ' + nm, !!ok, ok ? 'ok' : 'missing');
 const r = spawnSync(process.execPath, ['tools/test-ka.mjs'], { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
 let log = '';
 try { log = fs.readFileSync(path.join(ROOT, 'tools/tka.log'), 'utf8'); } catch { try { log = fs.readFileSync(path.join(ROOT, 'tka.log'), 'utf8'); } catch {} }
+try { fs.unlinkSync(path.join(ROOT, 'tka.log')); } catch {}
+try { fs.unlinkSync(path.join(ROOT, 'tools/tka.log')); } catch {}
 const num = (k) => { const m = log.match(new RegExp(k + ' (\\d+)')); return m ? +m[1] : -1; };
 const fb = num('FIRST_BYTE_MS'), em = num('END_MS');
 const okKa = log.includes('HAS_KA true'), okBody = log.includes('HAS_BODY true');
