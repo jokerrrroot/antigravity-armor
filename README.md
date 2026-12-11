@@ -1,66 +1,96 @@
-# Antigravity Armor v3.1.0（稳定版）
+# Antigravity Armor v3.1.0（纯明文开源架构版）
 
-一个本地中转层：请求出门前做表达整理，回来时补流尾收尾、判类型、必要时兜底重投一次。
-不改客户端安装包、不 hook 进程、卸载即恢复。
+一个零外部运行依赖的本地 AI 协议中转层：在请求发出前按语法位置整理描述性表达，在响应返回时维护长流心跳保活、准确判定结果状态、并在必要时做一次受控重试兜底。
+不修改客户端安装包、不注入宿主进程、无任何混淆外壳与后台上报，卸载即彻底恢复原状。
 
-## 这版修的是什么
+## 为什么升级与彻底开源
 
-| 现象 | 根因 | 修法 |
+早期类似方案多是「一次性改词脚本」或「只管转发不管流尾的简单代理」，长生成容易假断流、代理隧道写法存在连接隐患、任何报错都无脑重发浪费额度。本版完成**五段式流水线重构**与**全链路去混淆开源**：
+
+```text
+客户端 ──▶ ① 入口分发 ──▶ ② 按位置文本整理 ──▶ ③ 自适应代理/TLS 隧道 ──▶ 上游模型服务
+                                                            │
+客户端 ◀── ⑤ 心跳保活与显式流尾收尾 ◀── ④ 六态响应状态机 ◀───┘
+```
+
+- **纯明文可审**：已彻底移除混淆步骤（原构建中使用的混淆器与外部本机路径已删除），`files/bin/armor-core.mjs` 由 `tools/bundle.mjs` 零依赖直接合并 `src/` 生成。
+- **CI 一致性校验**：GitHub Actions 自动对比 `src/` 重新构建结果与仓库内 `files/bin/armor-core.mjs` 字节完全一致，避免「源码与实际运行文件不一致」的黑盒顾虑。
+
+## 架构与核心工程修复
+
+| 常见故障现象 | 底层根因 | 本版重构修法 |
 |---|---|---|
-| 界面弹「正在重试 / context canceled」 | 流结束时没有关闭连接，客户端等不到流尾自己 abort | 收到结束帧即 res.end()，并计时兜底 |
-| 偶发 502 黄标重试 | https.Agent 的 createConnection 用构造参数传不生效，TLS 没走代理 | 改成实例赋值，并在 CONNECT 后自建 TLS（带 servername） |
-| 代理挂死时白等 80s+ | 代理不通仍按正常超时排队 | 起服先探候选端口，不通即直连；挂死的代理 60s 内短路 |
+| 界面弹「正在重试 / context canceled」 | 上游分块结束但本地层未显式闭合连接，客户端等不到流尾主动中止 | 收到结束帧立即 `res.end()`，缺失结束帧时由计时器兜底闭合 |
+| 偶发 502 黄标重试 | Node `https.Agent` 构造参数传 `createConnection` 会被忽略，TLS 未走代理 | 改为实例属性赋值，并在 `CONNECT` 隧道建立后自建 TLS（显式传 `servername`） |
+| 代理挂死时干等 80s+ | 代理端口异常仍按满超时排队 | 启动前探测常见本地代理端口，不通即直连；代理超时后进入 60s 短路期 |
+| 慢思考阶段首包超时断开 | 模型长时间思考未吐字导致客户端提前断连 | 等待响应头阶段自动发送标准 SSE 注释心跳 `: ka\r\n\r\n` 占位保活 |
+| 盲目重发浪费调用额度 | 无法区分「值得救回」与「硬拦截」 | 响应侧划分 `pass/refusal/blocked/truncated/empty/undetected` 六态，仅对可恢复状态重投 |
 
-## 装
+## 它能做什么 / 不能做什么
+
+**能做的事：**
+- **保护代码上下文的表达整理**：只重写文本字段中的中文描述性词汇（361 条规则、最长匹配优先），英文 API、路径、函数名与报错栈原文保留。
+- **流式保活与长对话防爆**：内置 SSE 心跳占位、响应结束显式闭合，以及超限请求体积按轮次裁剪与冗余历史图片精简。
+- **代理与直连自适应切换**：启动自动探测本地常见代理端口，故障期间自动短路切换，避免整链卡死。
+- **离线双自检与后台自愈**：安装包含守护拉起与 30 秒探活脚本，并可离线运行健康检查和回归测试。
+
+**明确边界：**
+- 不处理题面自身直接触发上游前置拦截的情况（少数硬题无法通过措辞整理绕过）。
+- 降低失败率而非保证 100% 成功；无法突破账号额度、地区封锁或鉴权限制。
+- 需要 Node.js 18+（安装脚本仅校验版本，不自动代装）。
+
+## 兼容性分析
+
+| 维度 | 类别 | 兼容情况与说明 |
+|---|---|---|
+| **操作系统** | Windows 10 / 11 | 完整支持：提供双击安装/状态查看/卸载脚本及开机自启守护 |
+| **操作系统** | macOS / Linux | 内核全兼容：需 Node 18+ 手动运行 `node bin/armor-core.mjs` 启动并自行配置守护 |
+| **客户端形态** | 默认指向 `127.0.0.1:50100` 的桌面客户端 | 直接兼容：完成安装并确认端口监听后即可正常收发 |
+| **客户端形态** | 支持自定义 `baseURL` 的插件 / SDK / 自写脚本 | 兼容：将请求地址改为 `http://127.0.0.1:50100`，并在 `config.json` 指向对应 `upstream.host` |
+| **客户端形态** | 固定端点且强制证书锁定的原生闭源 App | 不直接兼容：无法通过配置改写入口指向本地，本工具不做客户端二进制改动或 hook |
+| **网络形态** | 无代理直连 / 正常本地 HTTP 代理 / 代理临时挂死 | 均兼容：支持 `proxyFirst` 与候选端口自动探测，故障期自动 60s 短路 |
+| **请求类型** | SSE 流式对话 / 非流式调用 / Tool Call / 多轮与图片请求 | 全部支持：识别到 `functionCall` 优先放行，保留完整工具调用结构 |
+
+## 安装与使用（Windows）
 
 ```bat
 install.bat          安装并启动（需要 Node 18+）
-control.bat status   查状态
-uninstall.bat        卸载
+control.bat status   查看监听端口、生效开关与最近记录
+uninstall.bat        停服并清理启动项（加 --purge 连同日志配置一并删除）
 ```
 
-安装后配置与数据在用户目录下的 armor-core-host；改配置约 1 秒热加载，**不要重启进程**（重启会截断在途流）。
+安装后运行文件位于 `%LOCALAPPDATA%\armor-core-host`。修改 `config.json` 或词表约 1 秒自动热加载，**请勿在回答进行中强行重启进程**（会截断在途流）。
 
 ## 接入方式
 
-- 本地监听：`http://127.0.0.1:50100`（可在 `%LOCALAPPDATA%\armor-core-host\config.json` 修改 `port`）
-- 上游转发：默认指向 `daily-cloudcode-pa.googleapis.com:443`（可在 `config.json` 的 `upstream.host` / `upstream.port` 调整；参考 `config.example.json`）
-- 客户端接入：
-  1. 默认适配本地 `127.0.0.1:50100` 入口的客户端，运行 `install.bat` 并确认 `control.bat status` 监听正常即可使用
-  2. 自定义脚本或支持自定义端点的客户端，将请求 `baseURL` / 接口地址指向 `http://127.0.0.1:50100` 即可
-- 代理自动探测：`proxyFirst: true` + `proxyCandidates` 会在启动时探测常见本地代理端口，不通则回退直连或 60s 短路
+- **本地监听地址**：`http://127.0.0.1:50100`（可在 `%LOCALAPPDATA%\armor-core-host\config.json` 修改 `port`）
+- **上游转发目标**：默认 `daily-cloudcode-pa.googleapis.com:443`（可在 `config.json` 的 `upstream.host` / `upstream.port` 调整；模板见 `config.example.json`）
+- **客户端连接**：
+  1. 默认适配本地 `127.0.0.1:50100` 入口的客户端，运行 `install.bat` 并确认 `control.bat status` 显示监听中即可使用。
+  2. 自定义脚本或支持自定义端点的客户端，将请求基址指向 `http://127.0.0.1:50100` 即可。
 
-## 自检
+## 自检与源码一致核验
 
 ```bat
-node tools\health.mjs       逐项探活
-node tools\smoke-gate.mjs   行为回归
+node tools\health.mjs       17 项逐项探活（含 25s 模拟慢上游流式保活回归）
+node tools\smoke-gate.mjs   10 项核心行为离线回归门
+node tools\bundle.mjs files\bin\armor-core.mjs   零依赖重新构建单文件明文内核
 ```
 
-## 目录
+可运行 `node tools\bundle.mjs check.mjs` 后逐字节对比 `files\bin\armor-core.mjs`，确认发行单文件与 `src/` 源码完全一致，无任何混淆或隐藏逻辑。
 
-```
-files/bin/armor-core.mjs   单文件内核（构建产物）
+## 目录结构
+
+```text
+files/bin/armor-core.mjs   单文件明文内核（零混淆，与 src/ 构建一致）
 files/data/words.json      语义映射表（361 条）
 files/data/stop.json       通用词停用表
 files/data/bench88.json    自测题库索引
-src/                       可读源码（由 tools/bundle.mjs 构建成上面的单文件）
-tools/                     health / smoke-gate / 构建脚本
+files/supervise-core.mjs   子进程异常拉起守护
+files/heal-core.mjs        端口探活自愈脚本
+src/                       模块化明文源码（server / lexicon / verdict / router / policy / metrics）
+tools/                     health / smoke-gate / test-ka / bundle
 ```
-
-## 重建单文件
-
-```bat
-node tools\bundle.mjs files\bin\armor-core.mjs
-node tools\strip-final.mjs files\bin\armor-core.mjs
-```
-
-## 已知限制
-
-- 不解决题面本身触发上游前置分类的情况
-- 不保证每次成功，失败率降低而非清零
-- 需要 Node 18+；安装脚本只检查不代装
-- 与客户端版本绑定，版本不符即空转
 
 ## 许可
 

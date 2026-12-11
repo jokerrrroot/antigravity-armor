@@ -23,8 +23,14 @@ jobs:
           node --check src/lexicon.mjs
           node --check src/verdict.mjs
           node --check bin/armor-core.mjs
+          node --check files/bin/armor-core.mjs
           node --check installer.mjs
+          node --check tools/bundle.mjs
           node --check tools/health.mjs
           node --check tools/test-ka.mjs
+      - name: Reproducible plaintext build check
+        run: |
+          node tools/bundle.mjs check-build.mjs
+          node -e "const fs=require('fs');const a=fs.readFileSync('files/bin/armor-core.mjs','utf8').replace(/\r\n/g,'\n');const b=fs.readFileSync('check-build.mjs','utf8').replace(/\r\n/g,'\n');fs.unlinkSync('check-build.mjs');if(a!==b){console.error('files/bin/armor-core.mjs mismatch with src build');process.exit(1);}console.log('PLAINTEXT BUILD VERIFIED',a.length);"
       - name: Smoke gate
         run: node tools/smoke-gate.mjs
