@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
 
 jobs:
@@ -23,7 +23,5 @@ jobs:
           node --check src/lexicon.mjs
           node --check src/verdict.mjs
           node --check bin/armor-core.mjs
-      - name: Smoke gate (13/13)
+      - name: Smoke gate
         run: node tools/smoke-gate.mjs
-      - name: Property-based invariants (2,100 trials)
-        run: node tools/prop-invariants.mjs

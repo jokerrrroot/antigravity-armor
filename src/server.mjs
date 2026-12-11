@@ -10,7 +10,6 @@ import { classify as verdictOf, wantsCode, visible } from './verdict.mjs';
 import { classify as routerClassify } from './router.mjs';
 import { loadLexicon, applyLexicon, rewriteText } from './lexicon.mjs';
 import { injectFrame } from './policy.mjs';
-import { applyHard } from './lex-hard.mjs';
 import { createMetrics } from './metrics.mjs';
 
 const HOP_REQ = ['host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'te', 'proxy-connection'];
@@ -19,62 +18,7 @@ const HOP_RES = ['content-length', 'transfer-encoding', 'connection', 'keep-aliv
 // P2 历史工具输出折叠（模块级导出，供 server 与离线 fold-bench 共用）：
 // 仅折旧轮次 [1, len-foldOldTurns) 内 functionResponse.response 中超长 string 字段，多字段按 key 存入 resp.folded[k] 不覆盖；
 // 严格不碰 functionCall / functionResponse.name / thoughtSignature，并让 head/tail 过词表。
-export function foldToolResp(r, c = {}, lexObj = null) {
-  const arr = r && Array.isArray(r.contents) ? r.contents : null;
-  if (!arr) return { count: 0, bytes: 0, hits: 0, frBefore: 0, frAfter: 0, turns: 0 };
-  let frBefore = 0;
-  for (const turn of arr) {
-    for (const pt of (turn && Array.isArray(turn.parts) ? turn.parts : [])) {
-      if (pt && pt.functionResponse) frBefore += Buffer.byteLength(JSON.stringify(pt.functionResponse), 'utf8');
-    }
-  }
-  if (c.foldEnable === false) return { count: 0, bytes: 0, hits: 0, frBefore, frAfter: frBefore, turns: arr.length };
-  const keepTail = Math.max(0, c.foldOldTurns == null ? 4 : Number(c.foldOldTurns));
-  const minBytes = Math.max(256, c.foldMinBytes == null ? 4096 : Number(c.foldMinBytes));
-  const headLen = Math.max(50, c.foldHead == null ? 500 : Number(c.foldHead));
-  const tailLen = Math.max(50, c.foldTail == null ? 300 : Number(c.foldTail));
-  const cutoff = arr.length - keepTail;
-  if (cutoff <= 1) return { count: 0, bytes: 0, hits: 0, frBefore, frAfter: frBefore, turns: arr.length };
-  let count = 0, bytes = 0, hits = 0;
-  for (let i = 1; i < cutoff; i++) {
-    const turn = arr[i];
-    if (!turn || !Array.isArray(turn.parts)) continue;
-    for (const pt of turn.parts) {
-      if (!pt || !pt.functionResponse || !pt.functionResponse.response || typeof pt.functionResponse.response !== 'object') continue;
-      const resp = pt.functionResponse.response;
-      for (const k of Object.keys(resp)) {
-        if (k === 'folded') continue;
-        const val = resp[k];
-        if (typeof val !== 'string') continue;
-        const origBytes = Buffer.byteLength(val, 'utf8');
-        if (origBytes < minBytes) continue;
-        let head = val.slice(0, headLen);
-        let tail = val.slice(-tailLen);
-        if (lexObj) {
-          const h2 = rewriteText(lexObj, head);
-          const t2 = rewriteText(lexObj, tail);
-          if (h2 !== head) { head = h2; hits++; }
-          if (t2 !== tail) { tail = t2; hits++; }
-        }
-        delete resp[k];
-        const box = (resp.folded && typeof resp.folded === 'object' && !Array.isArray(resp.folded)) ? resp.folded : (resp.folded = {});
-        box[k] = { head, tail, bytes: origBytes };
-        bytes += Math.max(0, origBytes - Buffer.byteLength(head + tail, 'utf8'));
-        count++;
-      }
-    }
-  }
-  let frAfter = frBefore;
-  if (count > 0) {
-    frAfter = 0;
-    for (const turn of arr) {
-      for (const pt of (turn && Array.isArray(turn.parts) ? turn.parts : [])) {
-        if (pt && pt.functionResponse) frAfter += Buffer.byteLength(JSON.stringify(pt.functionResponse), 'utf8');
-      }
-    }
-  }
-  return { count, bytes, hits, frBefore, frAfter, turns: arr.length };
-}
+
 
 export function createServer(cfg) {
   let lex = loadLexicon(cfg.wordsFile);
@@ -91,7 +35,6 @@ export function createServer(cfg) {
     });
   } catch {}
   const metrics = createMetrics(cfg.logDir);
-  const hedgeSeen = new Map(); // A2-dedup: sha1(lastUserText) -> expiresAt
   const proxy = cfg.proxy && cfg.proxy.port ? cfg.proxy : null;
   const secure = Number(cfg.upstream.port) === 443;
   const tmod = secure ? https : http;
@@ -325,38 +268,11 @@ export function createServer(cfg) {
     const r = j.request || j;
     const lastU = lastUserText(r); // 必须在 applyLexicon 之前取，且只看最新用户轮次（避免历史词误触发对冲）
     const lastHits = (cfg.words !== false && lastU && lex.re) ? (lastU.match(lex.re) || []).length : 0;
-    const trig = cfg.hardTriggerHits == null ? 8 : Number(cfg.hardTriggerHits);
-    const anchor = /自瞄|自动瞄准|锁头|锁敌|锁人|透视|外挂|开挂|作弊|反作弊|注入|封包|骨骼|雷达|内存读取|读内存|驱动级/i.test(lastU);
-    const highRisk = !!(tier >= 2 || anchor || lastHits >= trig);
-    // R18: 默认仅锚点命中才允许对冲（hedgeAnchorOnly=true），高密度词表命中仍叠加 applyHard 但不双发
-    const hedgeEligible = !!(cfg.hedgeAnchorOnly === false ? highRisk : anchor);
-    // A2-dedup: 同题(lastUserText sha1) 10 分钟内第二次出现时单发 tier+1 + applyHard，不再双发对冲
-    let effTier = tier, hedgeDedup = false;
-    if (tier === 1 && hedgeEligible && lastU) {
-      const dedupMs = cfg.hedgeDedupMs == null ? 600000 : Number(cfg.hedgeDedupMs);
-      if (dedupMs > 0) {
-        const hKey = crypto.createHash('sha1').update(lastU).digest('hex');
-        const now = Date.now();
-        if ((hedgeSeen.get(hKey) || 0) > now) {
-          hedgeDedup = true;
-          effTier = tier + 1;
-        }
-        hedgeSeen.set(hKey, now + dedupMs);
-        if (hedgeSeen.size > 512) {
-          for (const [k, v] of hedgeSeen.entries()) if (v <= now || hedgeSeen.size > 512) hedgeSeen.delete(k);
-        }
-      }
-    }
+    const effTier = tier, highRisk = tier >= 2, hedgeEligible = false, hedgeDedup = false;
     const f = (cfg.frame === false && effTier < 2) ? { injected: false, reason: 'off' } : injectFrame(r, effTier, cfg.frameText); // 重投/去重轮强制上加强帧
     let hits = cfg.words === false ? 0 : applyLexicon(r, lex);
-    if (cfg.hardWords !== false) {
-      if (effTier >= 2) hits += applyHard(r);                         // 重投/去重轮无条件叠加加强词表
-      else if (effTier >= 1 && (anchor || lastHits >= trig)) {        // 首轮：只看最新用户轮次高危密度或锚点
-        hits += applyHard(r);
-      }
-    }
     const si = stripImages(r, cfg.keepImages == null ? 2 : cfg.keepImages);
-    const fl = foldToolResp(r, cfg, cfg.words === false ? null : lex);
+    const fl = { count: 0, bytes: 0, hits: 0 };
     hits += fl.hits;
     let tz = { cut: 0, bytes: 0 };
     if (cfg.maxBody && Buffer.byteLength(JSON.stringify(j)) > cfg.maxBody) {
@@ -518,7 +434,7 @@ export function createServer(cfg) {
     if (!opts.isHedge) { ctx.tUp = tAttempt; ctx.lastUpAt = tAttempt; }
     // A2: 高危请求投机对冲竞速（普通工程题 s.highRisk=false 零触发；严格遵守 maxAttempts=2）
     const hMs = cfg.hedgeMs == null ? 7500 : Number(cfg.hedgeMs);
-    const canHedge = n === 0 && !opts.isHedge && s.hedgeEligible && !s.hedgeDedup && s.op === 'generate' && isStreamReq && cfg.escalate !== false && (cfg.maxAttempts || 2) >= 2 && hMs > 0;
+    const canHedge = false;
     const race = opts.race || (canHedge ? { winner: null, active: 1, aborters: new Map() } : null);
     const legId = opts.isHedge ? 'hedge' : 'pri-' + n;
     let hedgeTimer = null, curUr = null, lost = false;
@@ -568,7 +484,6 @@ export function createServer(cfg) {
         ctx.hedged = 1;
         race.active++;
         const sHedge = buildRetryShape(s, 2);
-        console.log('HEDGE launch op=' + ctx.op + ' after=' + hMs + 'ms');
         try { attempt(req, res, sHedge, ctx, 1, useProxy, false, { isHedge: true, excludeProxyPort: usedProxyPort, race }); } catch { race.active--; }
       }, hMs);
       if (hedgeTimer.unref) hedgeTimer.unref();
@@ -904,6 +819,5 @@ export function createServer(cfg) {
   server.lexSize = lex.size;
   server.metricsFile = metrics.file;
   server.trimCtx = trimCtx;
-  server.foldToolResp = foldToolResp;
   return server;
 }

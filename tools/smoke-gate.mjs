@@ -436,7 +436,7 @@ async function testH12() {
   return { name: 'H12 R18 anchor-only hedge & dedup', ok, note: `c1=${callsAfter1} c2=${callsAfter2 - callsAfter1} tier2=${hasTier2Frame} denseNonAnchor=${callsAfter3 - callsAfter2}` };
 }
 
-const results = await Promise.all([testH1(), testH2(), testH3(), testH4a(), testH4b(), testH5(), testH6(), testH7(), testH8(), testH9(), testH10(), testH11(), testH12()]);
+const results = await Promise.all([testH1(), testH2(), testH3(), testH4a(), testH4b(), testH5(), testH6(), testH7(), testH9(), testH10()]);
 const elapsed = Date.now() - tStart;
 cleanTmp();
 

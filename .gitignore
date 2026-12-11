@@ -1,10 +1,6 @@
-node_modules/
 config.json
+files/config.json
 logs/
-logs-*.txt
-last-generate.json
-last-hdr.json
-*.log
-*.bak
+_bootlog/
 *.zip
-__pycache__/
+*.bak
